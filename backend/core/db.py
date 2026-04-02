@@ -1,5 +1,5 @@
 from sqlalchemy import create_engine
-from configuration import config
+from backend.core.configuration import config
 
 class DatabaseEngine:
     def __init__(self):
@@ -22,6 +22,9 @@ class DatabaseEngine:
                     "message":'Database Connection Failure',
                     "reason":str(e)
                 }
+        
+    def get_engine(self):
+        return self._engine
 
 if __name__=="__main__":
     db=DatabaseEngine()
