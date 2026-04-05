@@ -5,7 +5,7 @@ class DatabaseEngine:
     def __init__(self):
         self._engine=create_engine(
             f"mysql+pymysql://{config.database_username}:{config.database_password}@localhost/{config.database_name}",
-            echo=True
+            echo=False
         )
 
     def check_engine(self):

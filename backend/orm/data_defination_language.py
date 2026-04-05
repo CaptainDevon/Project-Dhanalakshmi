@@ -1,26 +1,21 @@
-from sqlalchemy import MetaData , Table, Column, Integer, String , ForeignKey, PrimaryKeyConstraint
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from sqlalchemy import MetaData , Table, Column, Integer, String , Float, Boolean, ForeignKey, inspect, delete
 from backend.core.db import DatabaseEngine
 from typing import List
-from pydantic import BaseModel
-
+from backend.testing.orm_testing.ddl_testing import alter_user_table, rename_and_cleanup, setup_tables
+from backend.utils.schema import ColumnObject
 
 metadata=MetaData()
 
-class ColumnObject(BaseModel):
-    name: str
-    data_type: str
-    data_size: int | None = None
-    primary_key: bool = False
-    foreign_key: str | None = None
-    nullable: bool = True
-    unique: bool = False
-
-
 class TableBuilder:
+
+    # Constructor
     def __init__(self, engine):
         self.engine = engine
         self.metadata = MetaData()
 
+    # Public methods
     def create_table(self, table_name: str, columns: List[ColumnObject]):
         try:
             primary_keys = [col for col in columns if col.primary_key]
@@ -69,73 +64,236 @@ class TableBuilder:
                 'message': 'Table Creation failed',
                 'reason': str(e)
             }
+        
+    def delete_table(self,table_name:str):
+        try:
+            table = Table(table_name, self.metadata, autoload_with=self.engine)
+            with self.engine.begin() as conn:
+                table.drop(conn)
 
+            return {
+                'status': 'success',
+                'message': 'Table Deletion Successful'
+            }
+        except Exception as e:
+            return {
+                'status': 'failure',
+                'message': 'The table deletion failed',
+                'reason': str(e)
+            } 
+        
+    def truncate_table(self,table_name:str):
+        try:
+            with self.engine.begin() as conn:
+                conn.execute(delete(Table(table_name,self.metadata,autoload_with=conn)))
+
+            return {
+                'status':'success',
+                'message':f'{table_name} truncated'
+            }
+        except Exception as e:
+            return {
+                'status': 'failure',
+                'message': 'The table truncation failed',
+                'reason': str(e)
+            } 
+
+    def alter_table_add_column(self, table_name: str, columns):
+        try:
+            existing_columns = self._get_columns_from_table(table_name)
+
+            results = []
+
+            with self.engine.begin() as conn:
+                ctx = MigrationContext.configure(conn)
+                op = Operations(ctx)
+
+                for column in columns:
+                    column_type = self._get_column_type(column)
+
+                    if column.name in existing_columns:
+                        results.append({
+                            'column': column.name,
+                            'status': 'skipped'
+                        })
+                        continue
+
+                    op.add_column(
+                        table_name,
+                        Column(column.name, column_type)
+                    )
+
+                    results.append({
+                        'column': column.name,
+                        'status': 'added',
+                        'datatype': str(column_type)
+                    })
+
+            return {
+                'status': 'completed',
+                'details': results
+            }
+
+        except Exception as e:
+            return {
+                'status': 'failure',
+                'message': 'The operation failed',
+                'reason': str(e)
+            }
+
+
+    def alter_table_drop_column(self,table_name:str,column_names:List[str]):
+        try:
+            existing_columns = self._get_columns_from_table(table_name)
+
+            results = []
+
+            with self.engine.begin() as conn:
+                ctx = MigrationContext.configure(conn)
+                op = Operations(ctx)
+
+                for name in column_names:
+                    if name not in existing_columns:
+                        results.append({
+                            'column':name,
+                            'status':'skipped',
+                            'message':f'{table_name}: The Column {name} doesnt exist'
+                        })
+                        continue
+                    
+                    op.drop_column(table_name,name)
+
+                    results.append({
+                        'column':name,
+                        'status':'removed',
+                        'message':f'{table_name}: The Column {name} removed'
+                    })
+
+            return {
+                'status': 'completed',
+                'details': results
+            }
+
+
+
+        except Exception as e:
+            return {
+                'status': 'failure',
+                'message': 'The operation failed',
+                'reason': str(e)
+            }
+        
+    def alter_table_modify_table(self,old_table_name:str,new_table_name:str):
+        try:
+            with self.engine.begin() as conn:
+                ctx = MigrationContext.configure(conn)
+                op = Operations(ctx)
+
+                op.rename_table(old_table_name,new_table_name)
+            return{
+                'status':'success',
+                'message':f'table {old_table_name} changed to {new_table_name}'
+            }
+        except Exception as e:
+            return {
+                'status': 'failure',
+                'message': 'The operation failed',
+                'reason': str(e)
+            }
+            
+
+    def alter_table_modify_column(self,table_name:str,columns:List[ColumnObject]):
+        try:
+            existing_columns = self._get_columns_from_table(table_name)
+            results=[]
+
+            with self.engine.begin() as conn:
+                ctx = MigrationContext.configure(conn)
+                op = Operations(ctx)
+
+                for column in columns:
+                    if column.name not in existing_columns:
+                        results.append({
+                            'column':column.name,
+                            'status':'skipped',
+                            'message':f'{table_name}: The Column {column.name} doesnt exist'
+                        })
+                        continue
+                    
+                    kwargs = self._column_to_alter_kwargs(column)
+                    op.alter_column(
+                        table_name,
+                        column.name,
+                        **kwargs
+                    )
+
+                    results.append({
+                        'column':column.name,
+                        'status':'modified',
+                        'message':f'{table_name}: The Column {column.name} modified',
+                        'datatype':column.data_type,
+                        'datasize':column.data_size
+                    })
+
+            return {
+                'status': 'completed',
+                'details': results
+            }
+        
+        except Exception as e:
+            return {
+                'status': 'failure',
+                'message': 'The operation failed',
+                'reason': str(e)
+            }
+
+
+
+
+    
+    # Private methods
     def _get_column_type(self, column: ColumnObject):
-        if column.data_type == "int":
-            return Integer()
-        elif column.data_type == "string":
+        type_map = {
+            "int": Integer,
+            "float": Float,
+            "bool": Boolean,
+        }
+
+        if column.data_type == "string":
             size = column.data_size if column.data_size is not None else 255
             return String(size)
-        else:
-            raise ValueError(f"Unsupported type: {column.data_type}")
+
+        if column.data_type in type_map:
+            return type_map[column.data_type]()
+
+        raise ValueError(f"Unsupported type: {column.data_type}")
+    
+    def _get_columns_from_table(self,table_name):
+        inspection=inspect(self.engine)
+        return {col["name"] for col in inspection.get_columns(table_name)}
+    
+    def _column_to_alter_kwargs(self, column: ColumnObject):
+        kwargs = {}
+
+        if column.data_type:
+            col_type = self._get_column_type(column)
+            kwargs["type_"] = col_type
+            kwargs["existing_type"] = col_type
+
+        if column.nullable is not None:
+            kwargs["nullable"] = column.nullable
+            kwargs["existing_nullable"] = not column.nullable
+
+        return kwargs
+    
         
 
-if __name__=="__main__":
-    table1="USER"
-    user_columns = [
-        ColumnObject(
-            name="id",
-            data_type="int",
-            primary_key=True,
-            nullable=False
-        ),
-        ColumnObject(
-            name="username",
-            data_type="string",
-            data_size=100,
-            nullable=False,
-            unique=True
-        ),
-        ColumnObject(
-            name="email",
-            data_type="string",
-            data_size=150,
-            nullable=False,
-            unique=True
-        )
-    ]
+if __name__ == "__main__":
+    db_engine = DatabaseEngine()
+    engine = db_engine.get_engine()
 
-    table2="ORDERS"
-    orders_columns = [
-        ColumnObject(
-            name="order_id",
-            data_type="int",
-            primary_key=True,
-            nullable=False
-        ),
-        ColumnObject(
-            name="user_id",
-            data_type="int",
-            foreign_key="USER.id", 
-            nullable=False
-        ),
-        ColumnObject(
-            name="product_name",
-            data_type="string",
-            data_size=200,
-            nullable=False
-        )
-    ]
+    table_builder = TableBuilder(engine)
 
-    db_engine=DatabaseEngine()
-    table_builder=TableBuilder(db_engine.get_engine())
-
-    print(f"Creating {table1} table")
-    table_builder.create_table(table1,user_columns)
-    print(f"Creating {table2} table")
-    table_builder.create_table(table2,orders_columns)
-
-
-
-
-
+    table1, table2 = setup_tables(table_builder)
+    alter_user_table(table_builder, table1)
+    rename_and_cleanup(table_builder, table1, table2)
