@@ -3,7 +3,7 @@ from alembic.operations import Operations
 from sqlalchemy import MetaData , Table, Column, Integer, String , Float, Boolean, ForeignKey, inspect, delete
 from backend.core.db import DatabaseEngine
 from typing import List
-from backend.testing.orm_testing.ddl_testing.ddl_testing1 import alter_user_table, rename_and_cleanup, setup_tables
+from backend.testing.orm_testing.ddl_testing_sample import alter_user_table, rename_and_cleanup, setup_tables
 from backend.utils.schema import ColumnObject
 
 metadata=MetaData()
